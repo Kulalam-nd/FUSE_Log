@@ -1,0 +1,19 @@
+[Unit]
+Description=FUSE LogFS — Write-Buffered Log Filesystem
+DefaultDependencies=no
+Before=syslog.service rsyslog.service systemd-journald.service
+After=local-fs.target
+RequiresMountsFor=/data
+
+[Service]
+Type=forking
+ExecStart=/usr/local/bin/fuse_logfs /var/log -o allow_other,default_permissions
+ExecStop=/bin/fusermount3 -u /var/log
+Restart=always
+RestartSec=1s
+# Prevent recursive mount trap — daemon logs to journal, not /var/log
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

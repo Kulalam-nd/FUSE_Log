@@ -1,0 +1,97 @@
+# =============================================================================
+# smartslc-fs.service — FUSE 4KB Write-Buffer Log Filesystem
+# Target: Qualcomm QCS605 (Krait) — concam 202303021114
+#
+# Mount point : /data/nd_files/log          (where product services write)
+# Backing store: /data/nd_files/log_real    (physical files on /data ext4)
+# Fallback     : /run/log-fallback          (tmpfs — used if /data fails)
+#
+# Install: adb push smartslc-fs.service /lib/systemd/system/
+#          adb shell systemctl daemon-reload
+#          adb shell systemctl enable smartslc-fs.service
+# =============================================================================
+
+[Unit]
+Description=SmartSLC FUSE Log Filesystem (QCS605)
+Documentation=file:/etc/smartslc-fs.conf
+
+# No default systemd ordering dependencies — we manage our own
+DefaultDependencies=no
+
+# Require /data and /run to be mounted before we start
+RequiresMountsFor=/data /run
+
+# Start after base filesystems are up
+After=local-fs.target
+
+# Start BEFORE every product service that writes to /data/nd_files/log
+Before=multi-user.target
+Before=awsiot.service
+Before=analytics.service
+Before=bagheera.service
+Before=circular_buffer.service
+Before=conn_mgr.service
+Before=diagnostic.service
+Before=ext_cam.service
+Before=fan_control.service
+Before=gps.service
+Before=HealthStatsManager.service
+Before=installer_app.service
+Before=inwardAnalyticsClient.service
+Before=nd_dta.service
+Before=nd_sam.service
+Before=obd.service
+Before=outwardAnalyticsClient.service
+Before=power_monitor.service
+Before=scheduler_manager.service
+Before=service_mon.service
+Before=speed.service
+Before=svc.service
+Before=time_sync.service
+Before=unifiedAnalyticsClient.service
+Before=uploader.service
+Before=wifi_mgr.service
+
+[Service]
+Type=simple
+
+# ---- Pre-start: prepare backing store ----
+# 1. Create /data/nd_files/log_real if this is the first run
+ExecStartPre=/bin/mkdir -p /data/nd_files/log_real
+ExecStartPre=/bin/chmod 755 /data/nd_files/log_real
+
+# 2. Ensure mount point exists (it should, but be safe)
+ExecStartPre=/bin/mkdir -p /data/nd_files/log
+
+# 3. Migrate any files already in the mount point to the backing store
+#    Run in the background — do NOT block FUSE mount startup.
+#    -n = do not overwrite existing files (safe to re-run, idempotent)
+ExecStartPre=/bin/sh -c 'cp -an /data/nd_files/log/. /data/nd_files/log_real/ 2>/dev/null &'
+
+# ---- Start the FUSE daemon in foreground ----
+# -f        : stay in foreground (required so pthread flush thread survives)
+# allow_other: let other UIDs (product service daemons) access the mount
+# default_permissions: kernel enforces standard Unix permission checks
+# auto_unmount: kernel unmounts automatically if the daemon exits/crashes
+ExecStart=/usr/bin/smartslc-fs /data/nd_files/log \
+    -f \
+    -o allow_other,default_permissions,auto_unmount
+
+# ---- Stop: use fusermount3 to cleanly unmount (the standard FUSE helper) ----
+ExecStop=/usr/bin/fusermount3 -u /data/nd_files/log
+
+# ---- Restart policy ----
+# Restart on any failure; wait 2 s so the mount point settles
+Restart=on-failure
+RestartSec=2s
+
+# ---- Logging ----
+# CRITICAL: daemon must NOT log to /data/nd_files/log — that would cause
+# a recursive FUSE call and deadlock. Log to systemd journal instead.
+StandardOutput=journal
+StandardError=journal
+Environment=PATH=/usr/bin:/bin
+Environment=LD_LIBRARY_PATH=/lib:/lib64
+
+[Install]
+WantedBy=multi-user.target

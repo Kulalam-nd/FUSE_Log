@@ -1,0 +1,9 @@
+build/
+build-krait/
+out/
+*.o
+*.d
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
